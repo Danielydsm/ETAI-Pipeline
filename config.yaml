@@ -113,6 +113,14 @@ feature_selection:
   search_space:                                     # tuned together with the model when tuning is on
     select__min_votes: {type: int, low: 1, high: 3}
 
+# Week 11: unsupervised anomaly score appended as one extra feature. Fitted on the training
+# rows of each fold only (inside the Pipeline, after feature selection), so it stays leak-safe
+# and deployable. method "none" keeps the pipeline exactly as before this week.
+anomaly:
+  method: "none"          # none | isolation_forest | lof
+  contamination: 0.05     # share of rows treated as outliers (sets the detector threshold)
+  random_state: 42
+
 model:
   # one of: "dummy" | "logistic_regression" | "naive_bayes" | "decision_tree" | "random_forest" | "oblique_random_forest" | "adaboost" | "gradient_boosting" | "hist_gradient_boosting" | "xgboost"
   type: "xgboost"             # week 8: XGBoost runs by default (gradient boosting with per-split brakes)

@@ -51,6 +51,7 @@ This table is updated after each practical class, so you can always see what cha
 | 8 | Feature selection + XGBoost | `xgboost` model (gradient boosting with per-split brakes: `gamma`, `reg_alpha`, `reg_lambda`, `min_child_weight`); a `VoteSelector` feature-selection step (`min_votes` of a random forest, gradient boosting and an L1 logistic regression), switchable in `config.yaml` and tuned with the model (`select__min_votes`); a per-run cache folder (`tempfile.mkdtemp`) so tuning doesn't refit prep/select every trial; the kept features are printed and recorded on the scoreboard |
 | 9 | Generalisation beyond COMPAS | `config_adult.yaml` (Option A: the same pipeline on a new dataset, Adult income); `main.py` now takes the config as an argument (`python main.py config_adult.yaml`), so there is a single entry point; a config-driven `prediction` step for `adult_new.csv`; `fairness_report` made dataset-agnostic (the COMPAS `score_text` comparison is now conditional); a regularised XGBoost default that clears all three target scores |
 | 10 | Missing values + deployment | `_NUMERIC_IMPUTERS` (median / mean / knn / iterative / random_forest) with **scale-then-impute** in `build_preprocessor`; the chosen imputer is recorded on the scoreboard and in the report header; `predict.py` + a config-driven `prediction` section (`model_path`, `new_data_path`, `output_path`) save the final pipeline and predict unseen people |
+| 11 | Anomaly detection | `AnomalyScore` (IsolationForest / LocalOutlierFactor, LOF with `novelty=True`) appended as an extra feature after selection, switchable in `config.yaml` → `anomaly.method`; the method is recorded on the scoreboard; `predict.py` still returns 20 rows |
 
 ## Model evaluation
 
@@ -183,6 +184,57 @@ python predict.py config.yaml # predict data/compas_new_people.csv -> results/co
 ```
 
 The same flow works for Adult (`python predict.py config_adult.yaml`).
+
+## Anomaly detection (Week 11)
+
+Week 11 asks whether flagging "unusual" people helps a model that already sees their
+features. The pipeline can now append an unsupervised anomaly score as one extra feature,
+switchable in `config.yaml` → `anomaly.method` (`none` | `isolation_forest` | `lof`). The
+score is computed **after** feature selection (so it is a non-linear function of the two
+kept features, `age` and `priors_count`) and is always present when enabled, which keeps the
+`none` vs `isolation_forest` vs `lof` comparison clean.
+
+**🤔 Guess (before running).** I guessed the score would *not* help, for two reasons. First,
+the pipeline is a tree model (XGBoost), which already turns the same two features into
+non-linear, thresholded rules — an anomaly score over those same features carries no new
+information to a tree. Second, COMPAS is small and clean: the recidivism signal is already in
+the selected features, so "unusual" is unlikely to add anything a flexible model can't reach
+on its own. A linear model might benefit; a boosted tree probably won't.
+
+**Are the people who reoffend the outliers?** It depends on the detector. Checked on the
+development set with the two methods, measuring how often the most unusual 5% reoffend vs
+everyone else (overall reoffend rate 45%):
+
+| Method | Reoffend, top 5% | Reoffend, rest |
+|---|---|---|
+| IsolationForest | 0.772 | 0.434 |
+| LocalOutlierFactor | 0.440 | 0.451 |
+
+IsolationForest's notion of "unusual" (isolated low-density points) clearly picks up
+high-risk people; LOF's (local density) does not. So whether reoffenders are outliers is a
+property of the *detector*, not a fact about the data.
+
+**Results and conclusion.** Ran `main.py` three times with the same model, folds and
+feature selection, changing only `anomaly.method` (30-trial nested CV each; F1 is the
+selection metric):
+
+| Method | Tuned F1 (mean ± std) | Untuned F1 |
+|---|---|---|
+| none | 0.622 ± 0.015 | 0.590 |
+| isolation_forest | 0.605 ± 0.023 | 0.582 |
+| lof | 0.623 ± 0.017 | 0.588 |
+
+The guess was right: the anomaly score did **not** help. IsolationForest made it a touch
+worse (0.622 → 0.605 tuned), LOF was a wash (0.622 vs 0.623). Every difference is inside the
+CV noise (±0.02), so the honest reading is *no improvement, possibly slight harm*. The
+intriguing bit is that this is true even though IsolationForest's top-5% outliers reoffend at
+77% vs 43% — a strong univariate signal. The reason is the usual one for engineered features:
+the anomaly score is a near-deterministic function of `age` and `priors_count`, the exact two
+features the tree model already splits on, so it carries no new information to a flexible
+learner. It would only pay off where the score captures structure the model can't reach from
+the raw features (a linear model, or outlier-ness in a much larger feature space). Verdict:
+**keep anomaly detection off on COMPAS.** `predict.py` still returns 20 rows for all three
+methods (LOF uses `novelty=True`, so it scores unseen people without a fit-predict-only break).
 
 ## Environment setup
 
