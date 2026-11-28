@@ -14,13 +14,16 @@ Two things every function here respects, on purpose:
 
 See Practical/W4/notebooks/02_preprocessing.ipynb for the full walkthrough.
 """
+import numpy as np
 import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.experimental import enable_iterative_imputer  # noqa: F401  (makes IterativeImputer importable)
 from sklearn.impute import IterativeImputer, KNNImputer, SimpleImputer
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import IsolationForest, RandomForestRegressor
 from sklearn.model_selection import StratifiedKFold, train_test_split
+from sklearn.neighbors import LocalOutlierFactor
 from sklearn.preprocessing import (
     OneHotEncoder, OrdinalEncoder, TargetEncoder, StandardScaler, MinMaxScaler, RobustScaler,
 )
@@ -147,3 +150,50 @@ def split_dev_test(X, y, extras, test_size: float, random_state: int):
         X, y, extras, test_size=test_size, random_state=random_state, stratify=y
     )
     return X_dev, X_test, y_dev, y_test, extras_dev, extras_test
+
+
+class AnomalyScore(BaseEstimator, TransformerMixin):
+    """Appends an unsupervised anomaly score as one extra feature (week 11).
+
+    Fits an outlier detector on the already-preprocessed feature matrix and, at transform
+    time, adds its `decision_function` (lower = more anomalous) as a new column. Like every
+    learned step it is fitted on the training rows of each fold only, and sits inside the
+    model's sklearn Pipeline.
+
+    LOF is built with `novelty=True` on purpose: a plain LocalOutlierFactor is
+    fit_predict-only and cannot score unseen rows, which would break `predict.py`. With
+    `novelty=True` it exposes `decision_function` for new data, matching IsolationForest.
+    """
+
+    def __init__(self, method: str = "isolation_forest", contamination=0.05, random_state: int = 42):
+        self.method = method
+        self.contamination = contamination
+        self.random_state = random_state
+
+    def _build(self):
+        if self.method == "isolation_forest":
+            return IsolationForest(contamination=self.contamination,
+                                   random_state=self.random_state, n_jobs=-1)
+        if self.method == "lof":
+            return LocalOutlierFactor(novelty=True, contamination=self.contamination, n_jobs=-1)
+        raise ValueError(f"Unknown anomaly method: {self.method!r}. "
+                         "Options: isolation_forest, lof")
+
+    def fit(self, X, y=None):
+        X = np.asarray(X)
+        self.n_features_in_ = X.shape[1]
+        self.estimator_ = self._build()
+        self.estimator_.fit(X)
+        return self
+
+    def transform(self, X):
+        X = np.asarray(X)
+        score = self.estimator_.decision_function(X).reshape(-1, 1)
+        return np.hstack([X, score])
+
+    def get_feature_names_out(self, input_features=None):
+        if input_features is not None:
+            base = list(input_features)
+        else:
+            base = [f"x{i}" for i in range(getattr(self, "n_features_in_", 0))]
+        return np.array(base + ["anomaly_score"], dtype=object)

@@ -44,6 +44,8 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str,
     header += ("Feature selection: "
                + (f"enabled (min_votes={fs.get('min_votes', 2)})" if fs.get("enabled", False) else "disabled")
                + "\n")
+    anomaly = config.get("anomaly", {})
+    header += f"Anomaly score: {anomaly.get('method', 'none')}\n"
     tuning = config.get("tuning", {})
     if tuning.get("enabled", False):
         header += (f"Tuning: {tuning.get('n_trials')} Optuna trials  "

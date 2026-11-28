@@ -57,6 +57,7 @@ def run_pipeline(config_path: str = "config.yaml"):
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     config_name = os.path.splitext(os.path.basename(config_path))[0]
     model_type = config["model"]["type"]
+    anomaly_config = config.get("anomaly")
 
     # load + diagnose-and-clean: nothing here is learned from the data, so it's safe to run
     # on the whole dataset -- see src/preprocessing.py
@@ -85,8 +86,8 @@ def run_pipeline(config_path: str = "config.yaml"):
     selection_metric = cv_config["selection_metric"]
     scorers = build_scorers(metrics)
     n_jobs = cv_config.get("n_jobs", 1)
-    print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   "
-          f"{cv_config['n_splits']}-fold CV")
+    print(f"Model: {model_type}   |   anomaly: {(anomaly_config or {}).get('method', 'none')}   |   "
+          f"selection metric: {selection_metric}   |   {cv_config['n_splits']}-fold CV")
     print(f"Data:  {len(X_dev)} development rows   |   {len(X_test)} test rows locked away (not used)")
 
     # preprocessing + (optional) feature selection + model = one estimator: anything that learns
@@ -95,7 +96,7 @@ def run_pipeline(config_path: str = "config.yaml"):
     selection_config = config.get("feature_selection")
     cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
     pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config,
-                              memory=cache_dir)
+                              anomaly_config, memory=cache_dir)
 
     # the no-model floor: a dummy scored on the same folds, for every run to be measured against
     # (no selection here: the floor is just a baseline, and selection before a dummy buys nothing)
@@ -182,6 +183,7 @@ def run_pipeline(config_path: str = "config.yaml"):
            "encoder": config["preprocessing"]["encoder"], "scaler": config["preprocessing"]["scaler"],
            "imputer": config["preprocessing"].get("imputation", {}).get("numeric_strategy", "median"),
            "feature_selection": fs_label,
+           "anomaly": (anomaly_config or {}).get("method", "none"),
            "params": str(config["model"].get("params")),
            "tuned_params": str(study.best_params) if tuning_enabled else "",
            "metric": selection_metric, "mean": final_scores["validation"].mean(),
@@ -190,7 +192,7 @@ def run_pipeline(config_path: str = "config.yaml"):
     runs = save_scores(config.get("output", {}).get("scoreboard", "results/runs.csv"), row)
     same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)]
     board = (same.sort_values("mean", ascending=False)
-             [["run", "model", "tuned", "encoder", "scaler", "imputer", "mean", "std", "untuned", "floor"]]
+             [["run", "model", "tuned", "anomaly", "encoder", "scaler", "imputer", "mean", "std", "untuned", "floor"]]
              .rename(columns={"mean": selection_metric})
              .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")
