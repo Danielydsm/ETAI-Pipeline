@@ -16,6 +16,7 @@ preprocessing, model, tuning and output. It orchestrates:
     -> out-of-fold classification report + fairness check
     -> score the no-model floor and append the run to the scoreboard
     -> refit the final (tuned) model on the whole development set -> save results
+    -> (optional) explain the final model, when the config has an `explain` section (week 13)
     -> (optional) predict unseen data, when the config has a `prediction` section (week 9)
 """
 import argparse
@@ -38,6 +39,7 @@ from src.evaluate import (
     build_scorers, cross_validate_pipeline, cv_report, oof_classification_report,
     fairness_report,
 )
+from src.explain import explain_global, explain_rows
 from src.tuning import tune_pipeline, nested_cross_validate, tuning_report
 from src.results import save_run, save_scores
 
@@ -197,6 +199,20 @@ def run_pipeline(config_path: str = "config.yaml"):
              .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")
     report += f"\nScoreboard:\n{board}\n"
+
+    # explanations of the model we'd actually use: the global rankings, plus the people named
+    # in the config (found by their id), with SHAP and LIME side by side (week 13)
+    explain_config = config.get("explain", {})
+    if explain_config.get("enabled", False):
+        ids = df_clean[config["diagnostics"]["id_column"]].loc[X_dev.index]
+        out_dir = os.path.join(config.get("output", {}).get("results_dir", "results"), f"explain_{run}")
+        print(f"\nExplaining the final model ({model_type}); the plots go to {out_dir}", flush=True)
+        explanations = explain_global(pipeline, X_dev, y_dev, cv, config, out_dir)
+        rows = X_dev[ids.isin(explain_config.get("ids", [])).to_numpy()]
+        rows.index = ids[rows.index]         # the person's id names the plot files
+        explanations += explain_rows(pipeline, X_dev, rows, config, out_dir)
+        print(explanations)
+        report += "\n" + explanations
 
     path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report,
                     config_name=config_name)
