@@ -6,3 +6,7 @@ joblib>=1.4
 PyYAML>=6.0
 optuna>=4.0
 xgboost>=2.0
+# week 13: explanations of the final model
+shap>=0.44
+lime>=0.2
+matplotlib>=3.8

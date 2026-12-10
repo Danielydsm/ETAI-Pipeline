@@ -121,6 +121,18 @@ anomaly:
   contamination: 0.05     # share of rows treated as outliers (sets the detector threshold)
   random_state: 42
 
+# Week 13: explanations of the final model (permutation importance, SHAP and LIME). Every plot
+# is saved as an image in results/explain_<run>/; `ids` are looked up by diagnostics.id_column
+# and ids that are not in the development set are skipped. Set `enabled: false` for quick runs.
+explain:
+  enabled: true
+  n_rows: 1000            # development rows SHAP explains for the global plots
+  n_background: 100       # rows that define "the average person" for SHAP
+  n_repeats: 5            # permutation importance: shuffles per column and fold
+  lime_num_features: 5    # features LIME's local linear model may use
+  random_state: 42
+  ids: [9783, 2656]
+
 model:
   # one of: "dummy" | "logistic_regression" | "naive_bayes" | "decision_tree" | "random_forest" | "oblique_random_forest" | "adaboost" | "gradient_boosting" | "hist_gradient_boosting" | "xgboost"
   type: "xgboost"             # week 8: XGBoost runs by default (gradient boosting with per-split brakes)

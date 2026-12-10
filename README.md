@@ -52,6 +52,7 @@ This table is updated after each practical class, so you can always see what cha
 | 9 | Generalisation beyond COMPAS | `config_adult.yaml` (Option A: the same pipeline on a new dataset, Adult income); `main.py` now takes the config as an argument (`python main.py config_adult.yaml`), so there is a single entry point; a config-driven `prediction` step for `adult_new.csv`; `fairness_report` made dataset-agnostic (the COMPAS `score_text` comparison is now conditional); a regularised XGBoost default that clears all three target scores |
 | 10 | Missing values + deployment | `_NUMERIC_IMPUTERS` (median / mean / knn / iterative / random_forest) with **scale-then-impute** in `build_preprocessor`; the chosen imputer is recorded on the scoreboard and in the report header; `predict.py` + a config-driven `prediction` section (`model_path`, `new_data_path`, `output_path`) save the final pipeline and predict unseen people |
 | 11 | Anomaly detection | `AnomalyScore` (IsolationForest / LocalOutlierFactor, LOF with `novelty=True`) appended as an extra feature after selection, switchable in `config.yaml` → `anomaly.method`; the method is recorded on the scoreboard; `predict.py` still returns 20 rows |
+| 13 | Explanations of the final model | `src/explain.py`: permutation importance (drop in F1 when one original column is shuffled, on the validation rows of each fold), SHAP (per-row contributions that add up to the probability, plus the global rankings) and LIME (a local linear model around one person), switchable in `config.yaml` → `explain`; every plot saved as an image in `results/explain_<run>/`; `shap`, `lime` and `matplotlib` added to `requirements.txt` |
 
 ## Model evaluation
 
@@ -235,6 +236,57 @@ learner. It would only pay off where the score captures structure the model can'
 the raw features (a linear model, or outlier-ness in a much larger feature space). Verdict:
 **keep anomaly detection off on COMPAS.** `predict.py` still returns 20 rows for all three
 methods (LOF uses `novelty=True`, so it scores unseen people without a fit-predict-only break).
+
+## Explanations (Week 13)
+
+Week 13 asks *why* the model says what it says. The pipeline can now explain the final model and
+save every plot in `results/explain_<run>/`: **permutation importance** (how much F1 drops on the
+validation rows of each fold when one *original* column is shuffled), **SHAP** (per-row
+contributions that add up to the probability, plus the global rankings) and **LIME** (a small
+local linear model around one person, as a second opinion). Switchable in `config.yaml` →
+`explain.enabled`, with the people to explain named by id in `explain.ids`. Nothing here goes
+near the locked test set: the permutation importance refits the pipeline inside each fold and
+scores the rows that fold was not trained on.
+
+**🤔 Guess (before running).** I expected the two rankings to agree on the *order* of the top
+features and to differ only at the tail: with the `VoteSelector` keeping two features, the model
+can only use `age` and `priors_count`, and the interesting question is which of those two matters
+more.
+
+**The most important features** (tuned XGBoost, nested-CV F1 = 0.622 ± 0.015):
+
+| Feature | Permutation importance (drop in F1) | mean \|SHAP\| |
+|---|---|---|
+| `priors_count` | **0.159 ± 0.015** | **0.148** |
+| `age` | **0.092 ± 0.017** | **0.105** |
+| `age_cat` | 0.000 | — (not given to the model) |
+| the other 7 original columns | 0.000 | — (not given to the model) |
+
+**Same order?** Yes — `priors_count` before `age`, in both rankings — and the reason is
+structural rather than lucky: the selector hands the model exactly two features, so both methods
+can only rank those two. The columns that come third are the ones the model never receives:
+`age_cat` keeps its information only through the `age` it duplicates, so shuffling it changes
+nothing (a drop of exactly 0.000, while SHAP has no value to report at all).
+
+**Two people, in plain words** (SHAP and LIME side by side in `person_<id>.png`; the base value —
+the average person — is 0.456):
+
+| | 9783 — probability **0.757** | 2656 — probability **0.180** |
+|---|---|---|
+| Who | 23 years old, 6 priors (`age_cat`: less than 25) | 58 years old, 1 prior (`age_cat`: greater than 45) |
+| SHAP | `priors_count = 6` **+0.187**, `age = 23` **+0.114** | `age = 58` **−0.169**, `priors_count = 1` **−0.106** |
+| LIME (top rules) | `priors_count > 4` **+0.39**, `age <= 25` **+0.23** | `age > 42` **−0.19**, `priors_count <= 2` **−0.16** |
+| LIME fidelity (R²) | 0.77 | 0.26 |
+
+Person 9783 is young with a long record, so the model calls them high; person 2656 is old with a
+short record, so it calls them low — and both methods name the same two features with the same
+signs, LIME even in the same order. With only two features in the model that agreement is almost
+forced, so the number worth reading is the fidelity: LIME's local model reproduces 77% of the
+variation around 9783 but only 26% around 2656. For the high-probability person LIME is a real
+second opinion; for the low one its weights are indicative, not authoritative. The SHAP values
+are the numbers to quote, because they add up exactly to the prediction (0.456 + 0.187 + 0.114 =
+0.757). LIME also lists columns the model never receives (like `age_cat`, with a weight of
+−0.006): it samples in the original feature space, not in the model's.
 
 ## Environment setup
 
